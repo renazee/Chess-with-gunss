@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Шахматы с HP</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#11161f;color:#eef3fa;font:14px/1.35 system-ui,sans-serif;padding:10px;display:flex;justify-content:center}
+.wrap{width:100%;max-width:460px;display:flex;flex-direction:column;gap:8px}
+.board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border-radius:8px;overflow:hidden;user-select:none}
+.sq{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.l{background:#d9cfa9}.d{background:#7d6349}
+.sel{outline:3px solid #f5b942;outline-offset:-3px}
+.mv::after{content:"";width:28%;height:28%;border-radius:50%;background:rgba(24,150,88,.8)}
+.at{box-shadow:inset 0 0 0 4px #ef5350}
+.pc{font-size:clamp(22px,7vw,38px);line-height:1}
+.w{color:#fff;-webkit-text-stroke:1px #1a1f29}.b{color:#161a22}
+.hp,.ht{position:absolute;font-size:10px;font-weight:800;padding:1px 3px;border-radius:4px;color:#fff}
+.hp{right:2px;bottom:2px;background:rgba(15,20,28,.85)}
+.ht{right:2px;top:2px;background:#d9483b}
+.box{background:#19212e;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+button{border:0;border-radius:8px;padding:8px 10px;font:700 13px system-ui,sans-serif;background:#243044;color:#eef3fa;cursor:pointer}
+.pri{background:#4c9aff;color:#081221}
+textarea{width:100%;height:56px;border:1px solid #314059;border-radius:8px;background:#0d121a;color:#eef3fa;padding:6px;font:11px monospace}
+.mut{color:#98a6bd;font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="board" class="board"></div>
+  <div class="box">
+    <b id="st">Ход белых</b>
+    <div id="info" class="mut">Выбери фигуру: точка — ход, красная рамка — выстрел.</div>
+    <div id="ev" style="color:#7cd4ff;font-size:12px"></div>
+    <div class="row">
+      <button id="flip">Перевернуть</button>
+      <button id="rst">Заново</button>
+      <button id="cp" class="pri">Копировать код</button>
+      <button id="ld">Загрузить</button>
+    </div>
+    <textarea id="code" placeholder="Код партии..."></textarea>
+  </div>
+</div>
+<script>
+const S={
+  P:{n:"Пешка",hp:2,d:1,w:"Пистолет",g:{w:"♙",b:"♟"}},
+  B:{n:"Слон",hp:5,d:3,w:"Винтовка",g:{w:"♗",b:"♝"}},
+  N:{n:"Конь",hp:5,d:2,w:"Граната",g:{w:"♘",b:"♞"}},
+  R:{n:"Ладья",hp:10,d:5,w:"Автомат",g:{w:"♖",b:"♜"}},
+  Q:{n:"Ферзь",hp:12,d:7,w:"Пулемёт",g:{w:"♕",b:"♛"}},
+  K:{n:"Король",hp:15,d:4,w:"Револьвер",g:{w:"♔",b:"♚"}}
+};
+const ok=(x,y)=>x>=0&&x<8&&y>=0&&y<8;
+let G,sel=null,flip=false;
+
+function init(){
+  const b=Array.from({length:8},()=>Array(8).fill(null));
+  const r=["R","N","B","Q","K","B","N","R"];
+  for(let x=0;x<8;x++){
+    b[0][x]={c:"b",t:r[x],hp:S[r[x]].hp,s:0,k:0};
+    b[1][x]={c:"b",t:"P",hp:2,s:0,k:0};
+    b[6][x]={c:"w",t:"P",hp:2,s:0,k:0};
+    b[7][x]={c:"w",t:r[x],hp:S[r[x]].hp,s:0,k:0};
+  }
+  G={t:"w",win:null,ev:"Старт.",b};
+  sel=null;
+  sync();
+  draw();
+}
+
+function targets(sx,sy){
+  const p=G.b[sy][sx],out=[],shoot=!(p.t==="Q"&&p.k>0);
+  const hit=(x,y)=>{if(shoot&&ok(x,y)&&G.b[y][x]&&G.b[y][x].c!==p.c)out.push({x,y,a:1});};
+  const slide=ds=>ds.forEach(([dx,dy])=>{
+    for(let x=sx+dx,y=sy+dy;ok(x,y);x+=dx,y+=dy){
+      if(!G.b[y][x])out.push({x,y,a:0});
+      else{hit(x,y);break;}
+    }
+  });
+  if(p.t==="P"){
+    const d=p.c==="w"?-1:1,sr=p.c==="w"?6:1;
+    if(ok(sx,sy+d)&&!G.b[sy+d][sx]){
+      out.push({x:sx,y:sy+d,a:0});
+      if(sy===sr&&!G.b[sy+d*2][sx])out.push({x:sx,y:sy+d*2,a:0});
+    }
+    hit(sx-1,sy+d);hit(sx+1,sy+d);
+  }else if(p.t==="N"){
+    [[1,2],[2,1],[2,-1],[1,-2],[-1,-2],[-2,-1],[-2,1],[-1,2]].forEach(([dx,dy])=>{
+      const x=sx+dx,y=sy+dy;
+      if(!ok(x,y))return;
+      if(!G.b[y][x])out.push({x,y,a:0});else hit(x,y);
+    });
+  }else if(p.t==="B")slide([[1,1],[1,-1],[-1,1],[-1,-1]]);
+  else if(p.t==="R")slide([[1,0],[-1,0],[0,1],[0,-1]]);
+  else if(p.t==="Q")slide([[1,1],[1,-1],[-1,1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]]);
+  else for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+    if(!dx&&!dy)continue;
+    const x=sx+dx,y=sy+dy;
+    if(!ok(x,y))continue;
+    if(!G.b[y][x])out.push({x,y,a:0});else hit(x,y);
+  }
+  return out;
+}
+
+function tickQ(c,acted,shot){
+  for(let y=0;y<8;y++)for(let x=0;x<8;x++){
+    const p=G.b[y][x];
+    if(!p||p.c!==c||p.t!=="Q")continue;
+    if(p===acted&&shot)continue;
+    if(p.k>0)p.k--;
+    p.s=0;
+  }
+}
+
+function promo(p,y){
+  if(p.t==="P"&&(y===0||y===7)){p.t="Q";p.hp=12;p.s=0;p.k=0;}
+}
+
+function act(sx,sy,tx,ty){
+  const p=G.b[sy][sx],tg=G.b[ty][tx],sp=S[p.t];
+  tickQ(p.c,p,Boolean(tg));
+  if(!tg){
+    G.b[ty][tx]=p;G.b[sy][sx]=null;promo(p,ty);
+    G.ev=`${sp.n} походил`;
+  }else{
+    tg.hp-=sp.d;
+    if(tg.hp<=0){
+      G.b[ty][tx]=p;G.b[sy][sx]=null;promo(p,ty);
+      if(tg.t==="K")G.win=p.c;
+      G.ev=`${sp.n} добил (${sp.w} -${sp.d})`;
+    }else{
+      G.ev=`${sp.n}: ${sp.w} -${sp.d}, осталось ${tg.hp} HP`;
+    }
+    if(p.t==="N"){
+      [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx,dy])=>{
+        const nx=tx+dx,ny=ty+dy;
+        if(!ok(nx,ny))return;
+        const nb=G.b[ny][nx];
+        if(!nb||nb.c===p.c)return;
+        nb.hp-=1;
+        if(nb.hp<=0){if(nb.t==="K")G.win=p.c;G.b[ny][nx]=null;}
+      });
+    }
+    if(p.t==="Q"){
+      p.s++;
+      if(p.s>=2){p.s=0;p.k=2;G.ev+=" · перегрев 2 хода";}
+    }
+  }
+  if(!G.win)G.t=G.t==="w"?"b":"w";
+  sel=null;
+  sync();
+  draw();
+}
+
+function sync(){
+  const rows=G.b.map(r=>r.map(p=>p?`${p.c}${p.t}${p.hp}.${p.s}.${p.k}`:".").join(","));
+  code.value=`v2|${G.t}|${G.win||"-"}|${rows.join("/")}`;
+}
+
+function load(raw){
+  const a=raw.trim().split("|");
+  if(a.length!==4||a[0]!=="v2")throw 0;
+  const rows=a[3].split("/");
+  if(rows.length!==8)throw 0;
+  const b=rows.map(r=>{
+    const cs=r.split(",");
+    if(cs.length!==8)throw 0;
+    return cs.map(v=>{
+      if(v===".")return null;
+      const [hp,s,k]=v.slice(2).split(".").map(Number);
+      if(!S[v[1]]||hp<=0||Number.isNaN(s)||Number.isNaN(k))throw 0;
+      return {c:v[0],t:v[1],hp,s,k};
+    });
+  });
+  G={t:a[1],win:a[2]==="-"?null:a[2],ev:"Загружено.",b};
+  sel=null;
+  draw();
+}
+
+function draw(){
+  board.innerHTML="";
+  const ts=sel?targets(sel.x,sel.y):[];
+  const mp=new Map(ts.map(m=>[`${m.x},${m.y}`,m.a]));
+  for(let vy=0;vy<8;vy++)for(let vx=0;vx<8;vx++){
+    const x=flip?7-vx:vx,y=flip?7-vy:vy,p=G.b[y][x];
+    const el=document.createElement("div");
+    el.className=`sq ${(x+y)%2?"d":"l"}`;
+    if(sel&&sel.x===x&&sel.y===y)el.classList.add("sel");
+    const a=mp.get(`${x},${y}`);
+    if(a===0)el.classList.add("mv");
+    if(a===1)el.classList.add("at");
+    if(p){
+      el.innerHTML=`<span class="pc ${p.c}">${S[p.t].g[p.c]}</span><span class="hp">${p.hp}</span>${p.t==="Q"&&p.k?`<span class="ht">${p.k}х</span>`:""}`;
+    }
+    el.onclick=()=>{
+      if(G.win)return;
+      if(sel&&mp.has(`${x},${y}`)){act(sel.x,sel.y,x,y);return;}
+      sel=p&&p.c===G.t?{x,y}:null;
+      draw();
+    };
+    board.appendChild(el);
+  }
+  st.textContent=G.win?(G.win==="w"?"Победили белые":"Победили чёрные"):(G.t==="w"?"Ход белых":"Ход чёрных");
+  if(sel&&G.b[sel.y][sel.x]){
+    const p=G.b[sel.y][sel.x],sp=S[p.t];
+    info.textContent=`${sp.n}: ${p.hp}/${sp.hp} HP · ${sp.w} (-${sp.d})${p.t==="Q"?(p.k?` · перегрев ${p.k}х`:` · серия ${p.s}/2`):""}`;
+  }else{
+    info.textContent="Выбери фигуру: точка — ход, красная рамка — выстрел.";
+  }
+  ev.textContent=G.ev;
+}
+
+flipBtn=document.getElementById("flip");
+flipBtn.onclick=()=>{flip=!flip;draw();};
+document.getElementById("rst").onclick=init;
+document.getElementById("cp").onclick=async()=>{
+  try{await navigator.clipboard.writeText(code.value);ev.textContent="Код скопирован.";}
+  catch{code.select();ev.textContent="Выделил код — скопируй вручную.";}
+};
+document.getElementById("ld").onclick=()=>{
+  try{load(code.value);}catch{ev.textContent="Битый код.";}
+};
+init();
+</script>
+</body>
+</html>
